@@ -177,10 +177,10 @@ summary() {
     echo
     echo " 1. Steam -> CS2 -> Properties -> Launch Options:"
     echo
-    echo "    Full (7950X3D + low latency layer):"
-    echo "      taskset -c $GAME_CPUS SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 game-performance %command% -novid -asyncrefresh"
+    echo "    Full (7950X3D + mangohud + low latency layer):"
+    echo "      SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud taskset -c $GAME_CPUS nice -n -20 game-performance %command% -novid -asyncrefresh"
     echo
-    echo "    Without taskset (any CPU):"
+    echo "    Without taskset/nice (any CPU, mangohud optional):"
     echo "      SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 game-performance %command% -novid -asyncrefresh"
     echo
     echo " 2. Verify in-game:"

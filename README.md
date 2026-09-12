@@ -100,14 +100,14 @@ Open **Steam → Library → Counter-Strike 2 → Properties → General → Lau
 Options** and paste:
 
 ```
-SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 game-performance %command% -novid -asyncrefresh
+SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud game-performance %command% -novid -asyncrefresh
 ```
 
-**On AMD Ryzen 9 7950X3D (SMT off)**, also add the CPU pinning prefix to
-lock CS2 onto the V-Cache CCD:
+**On AMD Ryzen 9 7950X3D (SMT off)**, also add the CPU pinning + priority prefix to
+lock CS2 onto the V-Cache CCD at the highest nice priority:
 
 ```
-taskset -c 0-7 SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 game-performance %command% -asyncrefresh
+SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud taskset -c 0-7 nice -n -20 game-performance %command% -novid -asyncrefresh
 ```
 
 | Variable | What it does |
@@ -118,7 +118,9 @@ taskset -c 0-7 SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATE
 | `LOW_LATENCY_LAYER=1` | activates the low latency display layer |
 | `LOW_LATENCY_LAYER_REFLEX=1` | enables Reflex-style frame pacing |
 | `game-performance` | gamemode / governor / scheduler hints |
+| `mangohud` | FPS/GPU/CPU overlay — install via your distro repos or the Steam store |
 | `taskset -c 0-7` | pins to V-Cache CCD (7950X3D only) |
+| `nice -n -20` | highest nice priority for the game process |
 | `-asyncrefresh` | uncapped refresh handling |
 
 > **Non-7950X3D users**: drop the `taskset -c 0-7` prefix; everything else
