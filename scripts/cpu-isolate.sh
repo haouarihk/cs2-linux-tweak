@@ -14,12 +14,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 as_root "$@"
-detect_topology
+detect_topology || die "topology detection failed"
 
 MODE="${1:-apply}"
-MARKER="# cs2-tweaks"
 LIMITS=/etc/security/limits.conf
-USER_NAME="${SUDO_USER:-pi}"
+# Empty when run by systemd at boot/resume: limits are then left alone.
+USER_NAME="${SUDO_USER:-}"
 
 save_state() {
     mkdir -p "$STATE_DIR"
@@ -27,8 +27,8 @@ save_state() {
     {
         echo "GOVERNOR=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
         echo "EPP=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference)"
-        echo "THP_ENABLED=$(awk '{print $2}' /sys/kernel/mm/transparent_hugepage/enabled)"
-        echo "THP_DEFRAG=$(awk '{print $2}' /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null || echo always)"
+        echo "THP_ENABLED=$(sysfs_selected /sys/kernel/mm/transparent_hugepage/enabled)"
+        echo "THP_DEFRAG=$(sysfs_selected /sys/kernel/mm/transparent_hugepage/defrag)"
         echo "WQ_MASK=$(cat /sys/devices/virtual/workqueue/cpumask)"
         echo "IRQ_DEFAULT=$(cat /proc/irq/default_smp_affinity)"
         echo "ALL_MASK=$(cpus_to_mask $ALL_CPU_LIST)"
@@ -63,7 +63,7 @@ EOF
 thp_restore() {
     # shellcheck disable=SC1090
     source "$STATE_FILE"
-    echo "$THP_ENABLED" > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || true
+    echo "${THP_ENABLED//[\[\]]/}" > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || true
     echo "$THP_DEFRAG"  > /sys/kernel/mm/transparent_hugepage/defrag  2>/dev/null || true
     rm -f /etc/tmpfiles.d/cs2-thp.conf
 }
@@ -81,15 +81,6 @@ sweep_kthreads() {                   # sweep_kthreads <cpu-range>
         fi
     done
     log "kernel threads -> $target (moved: $moved, per-cpu pinned: $pinned)"
-}
-
-is_nic_irq() {                      # is_nic_irq <irq-number>; returns 0 if NIC
-    local name
-    name=$(cat "/proc/irq/$1/name" 2>/dev/null) || return 1
-    case "$name" in
-        enp*|eth*|wlp*|r81*|eno*|wlx*|bond*|team*) return 0 ;;
-    esac
-    return 1
 }
 
 irq_apply() {                        # all movable IRQs + defaults off the game CCD
@@ -128,44 +119,61 @@ irq_restore() {
 }
 
 limits_apply() {
-    grep -q "$MARKER" "$LIMITS" 2>/dev/null && return 0
-    {
-        echo ""
-        echo "$MARKER"
-        echo "$USER_NAME hard rtprio 95"
-        echo "$USER_NAME hard nice -20"
-    } >> "$LIMITS"
-    log "limits.conf: $USER_NAME may use nice -20 / rtprio 95 (new sessions only)"
+    if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ]; then return 0; fi
+    limits_write "$LIMITS" "$USER_NAME"
+    log "limits.conf: $USER_NAME may use nice -20 / rtprio 95 (after next login)"
 }
 
 limits_restore() {
-    sed -i "/$MARKER/d; /^$USER_NAME hard rtprio/d; /^$USER_NAME hard nice/d" "$LIMITS" 2>/dev/null || true
-    log "limits.conf entries removed"
+    if limits_remove "$LIMITS"; then
+        log "limits.conf entries removed"
+    else
+        warn "could not edit $LIMITS"
+    fi
+}
+
+DOCKER_CHANGED=0
+
+docker_dropin() {                    # docker_dropin <unit> <section>
+    local file="/etc/systemd/system/$1.d/cpuset.conf" want
+    want=$(printf '[%s]\nAllowedCPUs=%s' "$2" "$OTHER_CPUS")
+    [ -e "$file" ] && [ "$(cat "$file")" = "$want" ] && return 0
+    mkdir -p "${file%/*}"
+    echo "$want" > "$file"
+    DOCKER_CHANGED=1
 }
 
 docker_apply() {
     command -v docker >/dev/null || return 0
-    for unit in docker.slice containerd.service; do
-        mkdir -p "/etc/systemd/system/$unit.d"
-        printf '[Slice]\nAllowedCPUs=%s\n' "$OTHER_CPUS" > "/etc/systemd/system/$unit.d/cpuset.conf"
-    done
+    docker_dropin docker.slice Slice
+    docker_dropin containerd.service Service
+    # restarting docker stops running containers, so only do it on a change
+    [ "$DOCKER_CHANGED" = 1 ] || return 0
     systemctl daemon-reload
-    systemctl is-active --quiet docker && { systemctl try-restart docker; log "docker restarted with AllowedCPUs=$OTHER_CPUS"; } \
-        || log "docker drop-ins written (AllowedCPUs=$OTHER_CPUS, applied on next start)"
+    if systemctl is-active --quiet docker; then
+        systemctl try-restart docker
+        log "docker restarted with AllowedCPUs=$OTHER_CPUS"
+    else
+        log "docker drop-ins written (AllowedCPUs=$OTHER_CPUS, applied on next start)"
+    fi
 }
 
 docker_restore() {
-    command -v docker >/dev/null || return 0
-    rm -rf /etc/systemd/system/docker.slice.d /etc/systemd/system/containerd.service.d
+    local unit
+    for unit in docker.slice containerd.service; do
+        rm -f "/etc/systemd/system/$unit.d/cpuset.conf"
+        rmdir "/etc/systemd/system/$unit.d" 2>/dev/null || true
+    done
     systemctl daemon-reload
     log "docker CPU pinning removed"
 }
 
 case "$MODE" in
     apply)
-        check_smt_off || die "SMT/Hyper-Threading is ON. Disable it in BIOS first (see README)."
+        check_smt_off || [ "${FORCE:-0}" = 1 ] \
+            || die "SMT/Hyper-Threading is ON. Disable it in BIOS first (see README)."
         save_state
-        thp_apply;      log "THP: $(awk '{print $2}' /sys/kernel/mm/transparent_hugepage/enabled)/$(cat /sys/kernel/mm/transparent_hugepage/defrag)"
+        thp_apply;      log "THP: $(sysfs_selected /sys/kernel/mm/transparent_hugepage/enabled)/$(sysfs_selected /sys/kernel/mm/transparent_hugepage/defrag)"
         set_perf;       log "governor+EPP: performance ($(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor))"
         sweep_kthreads "$OTHER_CPUS"
         irq_apply
@@ -181,6 +189,7 @@ case "$MODE" in
         restore_perf
         limits_restore
         docker_restore
+        rm -f "$STATE_FILE"          # next apply records a fresh baseline
         ;;
     *)
         die "usage: $0 [apply|restore]"

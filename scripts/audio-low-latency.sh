@@ -9,6 +9,8 @@
 #        ./audio-low-latency.sh               (auto-detects backend)
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib.sh"
 
 QUANTUM="${1:-64}"
 LIMITER_CONF="$HOME/.config/pipewire/pipewire.conf.d/99-input-limiter.conf"
@@ -16,30 +18,13 @@ WP_CONF_DIR="$HOME/.config/wireplumber/wireplumber.conf.d"
 WP_RULE="$WP_CONF_DIR/51-cs2-low-latency.conf"
 PA_CONF="/etc/pulse/daemon.conf"
 PA_CONF_BAK="/etc/pulse/daemon.conf.cs2-tweaks-backup"
-STATE_DIR="/var/lib/cs2-tweaks"
-STATE_FILE="$STATE_DIR/audio-backend"
+# per-user: this script normally runs without root
+STATE_FILE="$HOME/.local/state/cs2-tweaks/audio-backend"
 
-# --- detect backend ---
-detect_backend() {
-    if pgrep -x pipewire >/dev/null 2>&1; then
-        echo "pipewire"
-    elif pgrep -x pulseaudio >/dev/null 2>&1; then
-        echo "pulseaudio"
-    else
-        echo "unknown"
-    fi
-}
-
-BACKEND=$(detect_backend)
+BACKEND=$(detect_audio_backend)
 
 save_backend() {
-    if mkdir -p "$STATE_DIR" 2>/dev/null && echo "$BACKEND" > "$STATE_FILE" 2>/dev/null; then
-        return 0
-    fi
-    # fallback: write to user state dir if /var/lib is not writable
-    STATE_DIR="$HOME/.local/state/cs2-tweaks"
-    STATE_FILE="$STATE_DIR/audio-backend"
-    mkdir -p "$STATE_DIR"
+    mkdir -p "${STATE_FILE%/*}"
     echo "$BACKEND" > "$STATE_FILE"
 }
 
@@ -57,12 +42,13 @@ apply_pipewire() {
         echo "limiter already disabled"
     fi
 
-    # 2. wireplumber rule — auto-detects whichever sink is active
+    # 2. wireplumber rule for the default sink
     mkdir -p "$WP_CONF_DIR"
 
-    SINK_NODE=$(wpctl status 2>/dev/null | grep -oP 'alsa_output\.\S+' | head -n1 || true)
+    SINK_NODE=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null \
+        | sed -n 's/.*node\.name = "\(alsa_output\..*\)"/\1/p' || true)
     if [ -z "$SINK_NODE" ]; then
-        echo "no PipeWire sink found — skipping device rule"
+        echo "default sink is not an ALSA device — skipping device rule"
     else
         cat > "$WP_RULE" <<EOF
 monitor.alsa.rules = [

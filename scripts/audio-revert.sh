@@ -3,24 +3,21 @@
 # Detects whether PipeWire or PulseAudio was configured and undoes it.
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib.sh"
 
 LIMITER_CONF="$HOME/.config/pipewire/pipewire.conf.d/99-input-limiter.conf"
 WP_RULE="$HOME/.config/wireplumber/wireplumber.conf.d/51-cs2-low-latency.conf"
 PA_CONF="/etc/pulse/daemon.conf"
 PA_CONF_BAK="/etc/pulse/daemon.conf.cs2-tweaks-backup"
-STATE_FILE="/var/lib/cs2-tweaks/audio-backend"
+STATE_FILE="$HOME/.local/state/cs2-tweaks/audio-backend"
+[ -f "$STATE_FILE" ] || STATE_FILE="/var/lib/cs2-tweaks/audio-backend"   # older installs
 
 # detect what was applied (prefer saved state, fall back to live detection)
 if [ -f "$STATE_FILE" ]; then
     BACKEND=$(cat "$STATE_FILE")
 else
-    if pgrep -x pipewire >/dev/null 2>&1; then
-        BACKEND="pipewire"
-    elif pgrep -x pulseaudio >/dev/null 2>&1; then
-        BACKEND="pulseaudio"
-    else
-        BACKEND="unknown"
-    fi
+    BACKEND=$(detect_audio_backend)
 fi
 
 echo "reverting audio backend: $BACKEND"
@@ -49,10 +46,9 @@ revert_pipewire() {
     systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
     sleep 3
 
-    # 4. restore defaults
-    pw-metadata -n settings 0 clock.quantum 1024 >/dev/null 2>&1 || true
+    # 4. stop forcing the quantum (the restart already reloaded your default)
     pw-metadata -n settings 0 clock.force-quantum 0 >/dev/null 2>&1 || true
-    echo "clock.quantum restored to 1024 (auto)"
+    echo "forced quantum cleared"
 }
 
 # ============================================================================

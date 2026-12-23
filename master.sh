@@ -21,7 +21,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/scripts/lib.sh"
 
 MODE="${1:---apply}"
-TARGET_USER="${SUDO_USER:-$USER}"
+
+# The boot/resume services run as root, so they use a root-owned copy of the
+# scripts rather than this folder, which your user can edit.
+INSTALL_DIR=/usr/local/lib/cs2-tweaks
+SERVICE_FILES=(cpu-isolate.sh lib.sh)
 
 banner() {
 cat <<'EOF'
@@ -78,7 +82,7 @@ disclaimer_gate() {
         fi
     fi
     require_7950x3d || warn "CPU is not a 7950X3D - topology auto-detection will still try"
-    detect_topology
+    detect_topology || die "topology detection failed"
     log "topology: game CCD = CPUs $GAME_CPUS (V-cache) | other CCD = CPUs $OTHER_CPUS"
 }
 
@@ -87,7 +91,7 @@ do_apply() {
     requirements_check
 
     log "1/4 CPU isolation + governor + THP + IRQ steering"
-    sudo -E bash "$SCRIPT_DIR/scripts/cpu-isolate.sh" apply
+    bash "$SCRIPT_DIR/scripts/cpu-isolate.sh" apply
 
     log "2/4 GPU tuning"
     bash "$SCRIPT_DIR/scripts/gpu-tune.sh"
@@ -96,6 +100,11 @@ do_apply() {
     run_as_user bash "$SCRIPT_DIR/scripts/audio-low-latency.sh" 64
 
     log "4/4 installing boot + resume services"
+    install -d -o root -g root -m 755 "$INSTALL_DIR"
+    local f
+    for f in "${SERVICE_FILES[@]}"; do
+        install -o root -g root -m 755 "$SCRIPT_DIR/scripts/$f" "$INSTALL_DIR/$f"
+    done
     cat > /etc/systemd/system/cs2-reserve.service <<EOF
 [Unit]
 Description=CS2 tweaks: steer kthreads/IRQs away from V-cache CCD (boot)
@@ -103,7 +112,8 @@ After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=$SCRIPT_DIR/scripts/cpu-isolate.sh apply
+Environment=FORCE=${FORCE:-0}
+ExecStart=$INSTALL_DIR/cpu-isolate.sh apply
 
 [Install]
 WantedBy=multi-user.target
@@ -115,7 +125,8 @@ After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate
 
 [Service]
 Type=oneshot
-ExecStart=$SCRIPT_DIR/scripts/cpu-isolate.sh apply
+Environment=FORCE=${FORCE:-0}
+ExecStart=$INSTALL_DIR/cpu-isolate.sh apply
 
 [Install]
 WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
@@ -129,10 +140,10 @@ EOF
 }
 
 do_revert() {
-    if [ "$(id -u)" -ne 0 ]; then exec sudo -E bash "$0" --revert; fi
     systemctl disable cs2-reserve.service cs2-resume.service 2>/dev/null || true
     rm -f /etc/systemd/system/cs2-reserve.service /etc/systemd/system/cs2-resume.service
     systemctl daemon-reload
+    rm -rf "$INSTALL_DIR"
     log "boot/resume services removed"
     run_as_user bash "$SCRIPT_DIR/scripts/audio-revert.sh" || warn "audio revert failed"
     bash "$SCRIPT_DIR/scripts/gpu-tune.sh" restore || true
@@ -140,21 +151,22 @@ do_revert() {
     log "revert complete - reboot recommended"
 }
 
-detect_audio_backend() {
-    if pgrep -x pipewire >/dev/null 2>&1; then
-        echo "PipeWire"
-    elif pgrep -x pulseaudio >/dev/null 2>&1; then
-        echo "PulseAudio"
-    else
-        echo "unknown"
-    fi
+# Are the scripts the services run the same as the ones in this folder?
+installed_state() {
+    local f
+    [ -d "$INSTALL_DIR" ] || { echo "not installed"; return; }
+    for f in "${SERVICE_FILES[@]}"; do
+        cmp -s "$SCRIPT_DIR/scripts/$f" "$INSTALL_DIR/$f" \
+            || { echo "OUTDATED (run ./master.sh)"; return; }
+    done
+    echo "up to date"
 }
 
 do_status() {
     detect_topology 2>/dev/null || { GAME_CPUS="0-7"; OTHER_CPUS="8-15"; }
     echo "SMT                : $( [ -e /sys/devices/system/cpu/smt/active ] && { [ "$(cat /sys/devices/system/cpu/smt/active)" = 0 ] && echo disabled || echo ENABLED; } || echo unknown)"
     echo "governor/EPP       : $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor) / $(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference)"
-    echo "THP                : $(awk '{print $2}' /sys/kernel/mm/transparent_hugepage/enabled)"
+    echo "THP                : $(sysfs_selected /sys/kernel/mm/transparent_hugepage/enabled)"
     echo "IRQ default mask   : $(cat /proc/irq/default_smp_affinity)"
     echo "workqueue mask     : $(cat /sys/devices/virtual/workqueue/cpumask)"
     echo "audio backend      : $(detect_audio_backend)"
@@ -166,6 +178,7 @@ do_status() {
         echo "PulseAudio config  : modified (backup at /etc/pulse/daemon.conf.cs2-tweaks-backup)"
     fi
     echo "cs2 services       : $(systemctl is-enabled cs2-reserve.service 2>/dev/null || echo not-installed) / $(systemctl is-enabled cs2-resume.service 2>/dev/null || echo not-installed)"
+    echo "service scripts    : $(installed_state)"
     echo "limits.conf        : $(grep -q cs2-tweaks /etc/security/limits.conf 2>/dev/null && echo configured || echo untouched)"
     echo "docker pinning     : $( [ -e /etc/systemd/system/docker.slice.d/cpuset.conf ] && grep AllowedCPUs /etc/systemd/system/docker.slice.d/cpuset.conf || echo none )"
 }
@@ -192,8 +205,8 @@ summary() {
 }
 
 case "$MODE" in
-    --apply|-a|"") banner; do_apply ;;
-    --revert|-r)   banner; do_revert ;;
+    --apply|-a|"") as_root --apply; banner; do_apply ;;
+    --revert|-r)   as_root --revert; banner; do_revert ;;
     --status|-s)   do_status ;;
     *)             die "usage: $0 [--apply|--revert|--status]" ;;
 esac

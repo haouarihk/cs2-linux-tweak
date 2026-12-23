@@ -11,11 +11,10 @@ MODE="${1:-apply}"
 
 command -v nvidia-smi >/dev/null 2>&1 || { warn "nvidia-smi not found - skipping GPU tuning"; exit 0; }
 
-if nvidia-smi -pm 1 >/dev/null 2>&1; then
+if [ "$MODE" != "restore" ] && nvidia-smi -pm 1 >/dev/null 2>&1; then
     log "nvidia persistence mode: on"
 fi
 
-U="${SUDO_USER:-$USER}"
 if [ "$MODE" = "restore" ]; then
     run_as_user nvidia-settings -a "[gpu:0]/GpuPowerMizerMode=0" >/dev/null 2>&1 \
         && log "powermizer: adaptive" || warn "powermizer: could not set from this session (set once manually)"

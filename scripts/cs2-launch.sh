@@ -15,21 +15,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 detect_topology 2>/dev/null || GAME_CPUS="0-7"
-GPUS="${1:-$GAME_CPUS}"
+CPUS="${1:-$GAME_CPUS}"
 TIMEOUT="${2:-600}"
 
 [ -e /sys/devices/system/cpu/smt/active ] && [ "$(cat /sys/devices/system/cpu/smt/active)" = "1" ] \
     && warn "SMT is ON - ranges include hyper-thread siblings. Disable HT in BIOS for clean pinning."
 
-echo "waiting up to ${TIMEOUT}s for cs2 process (will pin to CPUs $GPUS)..."
+echo "waiting up to ${TIMEOUT}s for cs2 process (will pin to CPUs $CPUS)..."
 deadline=$((SECONDS + TIMEOUT))
 while (( SECONDS < deadline )); do
     pid=$(pgrep -x cs2 | head -n1 || true)
     if [ -n "${pid:-}" ]; then
         sleep 1                                   # let early engine init settle
-        taskset -apc "$GPUS" "$pid" >/dev/null
+        taskset -apc "$CPUS" "$pid" >/dev/null
         renice -n -20 -p "$pid" >/dev/null 2>&1 \
-            && pr="nice -20" || pr="nice unchanged (run cpu-isolate.sh apply for nice limits)"
+            && pr="nice -20" || pr="nice unchanged (run ./master.sh, then log in again)"
         allowed=$(grep Cpus_allowed_list "/proc/$pid/status")
         echo "cs2 (pid $pid): $allowed, $pr"
         echo "done - happy fragging."
