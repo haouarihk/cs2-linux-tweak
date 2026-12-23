@@ -1,8 +1,7 @@
 # ULTIMATE GUIDE FOR CS2 ON LINUX
 
 Step-by-step guide to get Counter-Strike 2 running with minimal input latency on
-Linux. Covers audio tuning, CPU pinning, display latency, and the low-latency
-layer. Written for dual-CCD AMD Ryzen 9 7950X3D with NVIDIA, but the audio
+Linux. Covers audio tuning, CPU pinning and display latency. Written for dual-CCD AMD Ryzen 9 7950X3D with NVIDIA, but the audio
 sections work on any machine.
 
 ---
@@ -25,7 +24,6 @@ sections work on any machine.
 |---|---|
 | **NVIDIA driver + nvidia-settings** | GPU power management tuning |
 | **gamemode** (`gamemoderun`) | Extra scheduler/game optimizations if not using `game-performance` |
-| **low-latency-layer** (Step 2) | Frame pacing and display latency improvements at the driver level |
 
 ### AMD Ryzen 9 7950X3D — BIOS Requirements
 
@@ -54,26 +52,7 @@ Expected topology with SMT off (auto-detected at runtime by the scripts):
 
 ---
 
-## 2. Install the Low Latency Layer
-
-The [low latency layer](https://github.com/Korthos-Software/low_latency_layer)
-sits between the game and the display driver, smoothing frame delivery and
-reducing input-to-photon latency.
-
-```bash
-git clone https://github.com/Korthos-Software/low_latency_layer.git
-cd low_latency_layer
-# follow the README for your distro — typically:
-make
-sudo make install
-```
-
-Once installed, it is activated via environment variables in your launch options
-(Step 4).
-
----
-
-## 3. Make sure you are on Wayland
+## 2. Make sure you are on Wayland
 
 XWayland adds extra latency. Most modern distros default to Wayland on NVIDIA
 now, but verify:
@@ -94,20 +73,20 @@ If you are still on X11:
 
 ---
 
-## 4. Set the Launch Options
+## 3. Set the Launch Options
 
 Open **Steam → Library → Counter-Strike 2 → Properties → General → Launch
 Options** and paste:
 
 ```
-SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud game-performance %command% -novid -asyncrefresh
+SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud game-performance %command% -novid -asyncrefresh
 ```
 
 **On AMD Ryzen 9 7950X3D (SMT off)**, also add the CPU pinning + priority prefix to
 lock CS2 onto the V-Cache CCD at the highest nice priority:
 
 ```
-SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud taskset -c 0-7 nice -n -20 game-performance %command% -novid -asyncrefresh
+SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 SDL_VIDEO_DRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 mangohud taskset -c 0-7 nice -n -20 game-performance %command% -novid -asyncrefresh
 ```
 
 | Variable | What it does |
@@ -115,8 +94,6 @@ SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLE
 | `SDL_VIDEO_DRIVER=wayland` | forces SDL to use the native Wayland backend |
 | `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0` | disables libdecor (client-side CSD adds a frame) |
 | `SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1` | disables fractional scaling blurring |
-| `LOW_LATENCY_LAYER=1` | activates the low latency display layer |
-| `LOW_LATENCY_LAYER_REFLEX=1` | enables Reflex-style frame pacing |
 | `game-performance` | gamemode / governor / scheduler hints |
 | `mangohud` | FPS/GPU/CPU overlay — install via your distro repos or the Steam store |
 | `taskset -c 0-7` | pins to V-Cache CCD (7950X3D only) |
@@ -128,7 +105,7 @@ SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY=1 LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLE
 
 ---
 
-## 5. Optimize Processes to Run on the Secondary CCD (CPUs 8–15)
+## 4. Optimize Processes to Run on the Secondary CCD (CPUs 8–15)
 
 The scripts in this repository sweep kernel threads, IRQs, workqueues, and
 the Docker daemon off the V-Cache CCD (CPUs 0–7) and onto the frequency CCD
@@ -157,7 +134,7 @@ cd ~/projects/cs2-tweaks
 4. Docker — pins the daemon and containerd to CPUs 8–15 (if installed).
    Containers normally run in `system.slice` and are not pinned
 5. GPU — NVIDIA persistence mode + PowerMizer max performance
-6. Audio — low-latency PipeWire or PulseAudio config (see Step 6)
+6. Audio — low-latency PipeWire or PulseAudio config (see Step 5)
 7. Installs boot + suspend systemd services that re-apply steps 1–4. They run a
    root-owned copy of the scripts in `/usr/local/lib/cs2-tweaks`, so re-run
    `./master.sh` after editing or updating this folder
@@ -185,7 +162,7 @@ grep Cpus_allowed_list /proc/$(pidof cs2)/status
 
 ---
 
-## 6. Optimize Audio
+## 5. Optimize Audio
 
 `./master.sh` already applies this. To run it on its own:
 
@@ -198,7 +175,7 @@ Details, device notes and the PulseAudio path: [docs/audio.md](docs/audio.md).
 
 ---
 
-## 7. Optional: cs2-launch.sh watcher
+## 6. Optional: cs2-launch.sh watcher
 
 If you prefer not to use launch options for pinning, run the watcher script
 in a terminal before starting CS2:
@@ -213,7 +190,7 @@ live.
 
 ---
 
-## 8. Undo everything
+## 7. Undo everything
 
 ```bash
 # full revert
@@ -229,7 +206,7 @@ and undoes Docker pinning.
 
 ---
 
-## 9. Troubleshooting
+## 8. Troubleshooting
 
 See [docs/troubleshooting.md](docs/troubleshooting.md).
 
